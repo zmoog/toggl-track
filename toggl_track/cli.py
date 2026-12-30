@@ -3,8 +3,14 @@ from typing import List
 
 import click
 
-from .toggl import TimeEntries, MissingAPITokenError
-from .result import TimeEntriesListResult, TimeEntriesGroupByResult, GroupByCriterion, render
+from .toggl import MissingAPITokenError, Projects, ProjectsError, TimeEntries
+from .result import (
+    GroupByCriterion,
+    ProjectsListResult,
+    TimeEntriesGroupByResult,
+    TimeEntriesListResult,
+    render,
+)
 
 
 # default reference date for all date options
@@ -38,6 +44,47 @@ def cli(ctx: click.Context, format: str, json_root: str):
     ctx.obj['format'] = format
     ctx.obj['json_root'] = json_root
 
+
+def _client_from_environment(client_type):
+    try:
+        return client_type.from_environment()
+    except MissingAPITokenError:
+        raise click.ClickException(
+            "TOGGL_API_TOKEN environment variable is not set.\n"
+            "  Set it with:  export TOGGL_API_TOKEN=<your-api-token>\n"
+            "  Get your token at: https://track.toggl.com/profile"
+        )
+
+
+@cli.group()
+def projects():
+    """Project commands."""
+
+
+@projects.command(name="list")
+@click.option(
+    "--workspace-id",
+    type=click.IntRange(min=1),
+    help="Only show projects in this workspace.",
+)
+@click.pass_context
+def list_projects(ctx: click.Context, workspace_id: int | None):
+    """List the projects available to your Toggl account."""
+    client = _client_from_environment(Projects)
+    try:
+        records = client.list(workspace_id=workspace_id)
+    except ProjectsError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    output = render(
+        ProjectsListResult(records),
+        format=ctx.obj['format'],
+        json_root=ctx.obj['json_root'],
+    )
+    if output:
+        click.echo(output)
+
+
 @cli.group()
 @click.option(
     '--description',
@@ -55,14 +102,7 @@ def entries(ctx: click.Context, description: List[str], project_id: List[int]):
     ctx.ensure_object(dict)
     ctx.obj['description'] = description
     ctx.obj['project_id'] = project_id
-    try:
-        ctx.obj['client'] = TimeEntries.from_environment()
-    except MissingAPITokenError:
-        raise click.ClickException(
-            "TOGGL_API_TOKEN environment variable is not set.\n"
-            "  Set it with:  export TOGGL_API_TOKEN=<your-api-token>\n"
-            "  Get your token at: https://track.toggl.com/profile"
-        )
+    ctx.obj['client'] = _client_from_environment(TimeEntries)
 
 
 @entries.command(name="list")

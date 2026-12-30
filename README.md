@@ -15,6 +15,18 @@ Install this tool using `pip`:
 
 ## Usage
 
+With `TOGGL_API_TOKEN` set, list your projects and find the IDs to use with
+`tgl entries --project-id`:
+
+    $ tgl projects list
+
+The table shows project ID, name, workspace ID and active status. To limit the
+results to one workspace or use a machine-readable format:
+
+    $ tgl projects list --workspace-id 1234
+    $ tgl --format json --json-root projects projects list
+    $ tgl --format ndjson projects list
+
 For listing the time entries in the last 24 hours, run:
 
     $ tgl entries list
