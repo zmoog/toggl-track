@@ -1,21 +1,65 @@
 import io
 import json
 from itertools import groupby
-from typing import Any, Iterator, List
+from typing import Any, Generic, Iterable, Iterator, List, TypeVar
 
+from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 from rich import box
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
-from .toggl import TimeEntry
+from .toggl import Project, TimeEntry
 
 
-class TimeEntriesListResult(object):
+Item = TypeVar("Item", bound=BaseModel)
+
+
+class _ListResult(Generic[Item]):
+    """Serialize a list of Toggl records in the CLI's structured formats."""
+
+    def __init__(self, entries: Iterable[Item]) -> None:
+        self.entries = list(entries)
+
+    def json(self, root: str = None) -> str:
+        """Returns a JSON string."""
+        if root:
+            result = {root: self.entries}
+        else:
+            result = self.entries
+
+        return json.dumps(to_jsonable_python(result))
+
+    def ndjson(self) -> str:
+        """Returns a newline-delimited JSON string."""
+        return "\n".join(e.model_dump_json() for e in self.entries)
+
+
+class ProjectsListResult(_ListResult[Project]):
+    """Format projects as a table with IDs suitable for the entries filter."""
+
+    def __str__(self) -> str:
+        if not self.entries:
+            return "No projects found."
+
+        table = Table(
+            "Project ID", "Name", "Workspace ID", "Active", title="Projects", box=box.SIMPLE
+        )
+        for project in self.entries:
+            table.add_row(
+                str(project.id),
+                Text(project.name),
+                str(project.workspace_id),
+                "Yes" if project.active else "No",
+            )
+        console = Console(file=io.StringIO())
+        console.print(table)
+        return console.file.getvalue()
+
+
+class TimeEntriesListResult(_ListResult[TimeEntry]):
     """Turns a TimeEntry iterator into a rich table"""
-
-    def __init__(self, entries: Iterator[TimeEntry]) -> None:
-        self.entries = list(entries)  # we iterate over the entries twice
 
     def __str__(self) -> str:
         """Returns a rich table as a string."""
@@ -53,19 +97,6 @@ class TimeEntriesListResult(object):
         console.print(table)
 
         return console.file.getvalue()
-
-    def json(self, root: str = None) -> str:
-        """Returns a JSON string."""
-        if root:
-            result = {root: self.entries}
-        else:
-            result = self.entries
-        
-        return json.dumps(to_jsonable_python(result))
-        
-    def ndjson(self) -> str:
-        """Returns a newline-delimited JSON string."""
-        return "\n".join([e.model_dump_json() for e in self.entries])
 
 
 class GroupByCriterion(object):

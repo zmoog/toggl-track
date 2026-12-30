@@ -1,7 +1,7 @@
 import os
 import urllib
 from datetime import datetime
-from typing import Optional, Iterator, List
+from typing import Optional, Iterator, List, TypeVar
 
 import requests
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -27,25 +27,76 @@ class TimeEntry(BaseModel):
         """Returns the initiative part of the description."""
         return self.description.split(":")[0]
 
+
+class Project(BaseModel):
+    """A Toggl project and the workspace it belongs to."""
+    id: int
+    workspace_id: int
+    name: str
+    active: bool
+
+
+class ProjectsError(Exception):
+    """The projects request failed or returned an invalid response."""
+
+
 class MissingAPITokenError(Exception):
     """Raised when the TOGGL_API_TOKEN environment variable is not set."""
     pass
 
 
-class TimeEntries(object):
-    """TimeEntries API client."""
+Client = TypeVar("Client", bound="_TogglClient")
+
+
+class _TogglClient:
+    """Shared authentication for Toggl Track API clients."""
 
     def __init__(self, api_token: str) -> None:
         self.api_token = api_token
 
     @classmethod
-    def from_environment(cls) -> "TimeEntries":
-        """Creates a new `TimeEntries` instance from the `TOGGL_API_TOKEN` environment variable."""
-        if "TOGGL_API_TOKEN" not in os.environ:
+    def from_environment(cls: type[Client]) -> Client:
+        """Creates a client from the `TOGGL_API_TOKEN` environment variable."""
+        token = os.environ.get("TOGGL_API_TOKEN")
+        if not token:
             raise MissingAPITokenError(
                 "TOGGL_API_TOKEN environment variable is not set."
             )
-        return cls(api_token=os.environ["TOGGL_API_TOKEN"])
+        return cls(api_token=token)
+
+
+class Projects(_TogglClient):
+    """Projects API client."""
+
+    def list(self, workspace_id: Optional[int] = None) -> List[Project]:
+        """Return the current user's projects, optionally limited to one workspace.
+
+        https://engineering.toggl.com/docs/track/api/me/#get-projects
+        """
+        try:
+            response = requests.get(
+                "https://api.track.toggl.com/api/v9/me/projects",
+                auth=(self.api_token, "api_token"),
+                timeout=15,
+            )
+        except requests.RequestException as exc:
+            raise ProjectsError("Could not reach Toggl Track to list projects.") from exc
+
+        if response.status_code != 200:
+            raise ProjectsError(f"Could not list projects (HTTP {response.status_code}).")
+
+        try:
+            projects = TypeAdapter(List[Project]).validate_json(response.text)
+        except ValidationError as exc:
+            raise ProjectsError("Invalid projects response from Toggl Track.") from exc
+
+        if workspace_id is not None:
+            return [project for project in projects if project.workspace_id == workspace_id]
+        return projects
+
+
+class TimeEntries(_TogglClient):
+    """TimeEntries API client."""
 
     def list(self, start_date: datetime, end_date: datetime, description: str = None, project_ids: List[int] = []) -> Iterator[TimeEntry]:
         """Fetches the time entries between `start_date` and `end_date` dates.
